@@ -10,22 +10,43 @@ set init_gnd_net VSS
 set init_mmmc_file mmmc.view
 init_design
 
-floorPlan -r 1.0 0.78 2.0 2.0 2.0 2.0
+# 1. Floorplan (giữ utilization ~0.70-0.75 và lề 2.5um để đủ chỗ vẽ Ring)
+floorPlan -r 1.0 0.72 2.5 2.5 2.5 2.5
+
+# 2. Kết nối nguồn và tạo lưới nguồn hoàn chỉnh (Ring + Followpin + Stripe)
 globalNetConnect VDD -type pgpin -pin VDD -inst *
 globalNetConnect VSS -type pgpin -pin VSS -inst *
+addRing -nets {VDD VSS} -type core_rings -follow core -layer {top met3 bottom met3 left met2 right met2} -width 0.4 -spacing 0.4 -offset 0.4
 sroute -connect { corePin } -nets { VDD VSS }
-addStripe -nets { VDD VSS } -layer met4 -direction vertical -width 1.0 -spacing 1.0 -set_to_set_distance 12 -start_offset 2
+addStripe -nets { VDD VSS } -layer met4 -direction vertical -width 0.8 -spacing 0.8 -set_to_set_distance 12 -start_offset 2
 
+# 3. Đặt 19 chân I/O đúng hướng layer (LEFT dùng met3 ngang, TOP/BOTTOM dùng met2 dọc)
+setPinAssignMode -pinEditInBatch true
+editPin -pin {valid sym_out[*]} -layer met3 -side LEFT -spreadType CENTER -spacing 1.0 -snap TRACK -fixOverlap 1
+editPin -pin {bm_0*} -layer met2 -side TOP -spreadType CENTER -spacing 0.8 -snap TRACK -fixOverlap 1
+editPin -pin {bm_1*} -layer met2 -side BOTTOM -spreadType CENTER -spacing 0.8 -snap TRACK -fixOverlap 1
+setPinAssignMode -pinEditInBatch false
+checkPinAssignment
+
+# 4. Place & Route
 place_opt_design
 setNanoRouteMode -droutePostRouteSpreadWire false
 routeDesign
+ecoRoute -fix_drc
+
+# 5. Kiểm tra DRC & Connectivity
 verify_drc
 verifyConnectivity
 
-lefOut bmu.lef -stripePin -PGpinLayers {4} -specifyTopLayer 4
+# 6. Xuất đầy đủ LEF, LIB (wc & bc), GDS và lưu database
+write_lef_abstract bmu.lef -stripePin -PGpinLayers {4} -specifyTopLayer 4
+
+set_analysis_view -setup {wc} -hold {wc}
 do_extract_model -view wc -format dotlib bmu_wc.lib
+
+set_analysis_view -setup {bc} -hold {bc}
 do_extract_model -view bc -format dotlib bmu_bc.lib
+
+streamOut bmu.gds -units 1000 -mode ALL
 saveDesign bmu_done.enc
 EOF
-
-innovus -no_gui -overwrite -batch -files run_bmu.tcl
