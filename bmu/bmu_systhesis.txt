@@ -1,29 +1,54 @@
-cd ~/Desktop/Viterbi/macro/bmu
+# ==========================================================
+# 1. Thiết lập thư viện và đường dẫn
+# ==========================================================
+set DESIGN "bmu"
+set LIB_PATH "../lib"      ;# Chỉnh lại đường dẫn tới thư mục chứa file .lib của Sky130/PDK nếu cần
+set RTL_PATH "../rtl"      ;# Chỉnh lại đường dẫn tới thư mục chứa code Verilog của bmu
 
-cat > constraints/bmu.sdc << 'EOF'
-create_clock -name vclk -period 5.0 -waveform {0 2.5}
-set_input_delay  -max 1.2 -clock vclk [all_inputs]
-set_output_delay -max 3.0 -clock vclk [all_outputs]
-EOF
+set_db init_lib_search_path $LIB_PATH
+set_db init_hdl_search_path $RTL_PATH
 
-cd synthesis
-genus -no_gui -overwrite -batch -execute "
-set_db init_lib_search_path ../lib/
-set_db init_hdl_search_path ../rtl/
-read_libs sky130_ss_1.62_125_nldm.lib
-set_db [get_db lib_cells *SDFF*] .dont_use true
-read_hdl bmu.v
-elaborate bmu
-read_sdc ../constraints/bmu.sdc
+# Đọc thư viện timing worst-case (hoặc thư viện chuẩn của bạn)
+read_libs sky130_scl_9T_slow.lib
+
+# ==========================================================
+# 2. Đọc RTL và Elaborate
+# ==========================================================
+read_hdl -sv bmu.sv        ;# Đổi thành bmu.v nếu file của bạn là Verilog thường
+elaborate $DESIGN
+check_design -unresolved
+
+# ==========================================================
+# 3. Đọc ràng buộc thời gian (SDC) cho mạch tổ hợp
+# ==========================================================
+# Nếu bạn có sẵn file bmu.sdc thì dùng dòng dưới:
+# read_sdc bmu.sdc
+
+# Hoặc dùng ràng buộc trễ tối đa chuẩn cho mạch tổ hợp (không có clock):
+set_max_delay 2.0 -from [all_inputs] -to [all_outputs]
+
+# ==========================================================
+# 4. Chạy tổng hợp (Synthesis)
+# ==========================================================
+set_db syn_generic_effort medium
+set_db syn_map_effort medium
+set_db syn_opt_effort medium
+
 syn_generic
 syn_map
 syn_opt
-file mkdir ./output
-report_area   > ./output/area.txt
-report_timing > ./output/timing.txt
-write_hdl     > ./output/bmu_netlist.v
-write_sdc     > ./output/bmu.sdc
-"
 
-cp ./output/bmu_netlist.v ./output/bmu.sdc ../pd/
+# ==========================================================
+# 5. Xuất Netlist, SDC và Báo cáo PPA
+# ==========================================================
+file mkdir ../pd
+file mkdir reports
 
+write_hdl > ../pd/bmu_netlist.v
+write_sdc > ../pd/bmu.sdc
+
+report_area   > reports/bmu_area.rpt
+report_power  > reports/bmu_power.rpt
+report_timing > reports/bmu_timing.rpt
+
+exit
