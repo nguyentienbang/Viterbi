@@ -1,44 +1,69 @@
-cd ~/Desktop/Viterbi/macro/bmu/pd
-sed -i 's/viterbi_top\.sdc/bmu.sdc/g' mmmc.view
-
-cat > run_bmu.tcl << 'EOF'
+# ==========================================================
+# 1. Khởi tạo thiết kế (Init Design)
+# ==========================================================
 set init_verilog bmu_netlist.v
 set init_top_cell bmu
 set init_lef_file {../lef/sky130_scl_9T.tlef ../lef/sky130_scl_9T.lef ../lef/sky130_scl_9T_phyCells.lef}
 set init_pwr_net VDD
 set init_gnd_net VSS
 set init_mmmc_file mmmc.view
+
 init_design
 
-# 1. Floorplan (giữ utilization ~0.70-0.75 và lề 2.5um để đủ chỗ vẽ Ring)
+# ==========================================================
+# 2. Tạo Floorplan và Lưới nguồn hoàn chỉnh
+# ==========================================================
+# Tỷ lệ 1:1, mật độ 72%, lề 2.5um để đủ chỗ vẽ Core Ring 2 vòng khép kín
 floorPlan -r 1.0 0.72 2.5 2.5 2.5 2.5
 
-# 2. Kết nối nguồn và tạo lưới nguồn hoàn chỉnh (Ring + Followpin + Stripe)
 globalNetConnect VDD -type pgpin -pin VDD -inst *
 globalNetConnect VSS -type pgpin -pin VSS -inst *
-addRing -nets {VDD VSS} -type core_rings -follow core -layer {top met3 bottom met3 left met2 right met2} -width 0.4 -spacing 0.4 -offset 0.4
-sroute -connect { corePin } -nets { VDD VSS }
-addStripe -nets { VDD VSS } -layer met4 -direction vertical -width 0.8 -spacing 0.8 -set_to_set_distance 12 -start_offset 2
 
-# 3. Đặt 19 chân I/O đúng hướng layer (LEFT dùng met3 ngang, TOP/BOTTOM dùng met2 dọc)
+# Vẽ Core Ring đúng hướng PDK (ngang met3, dọc met2)
+addRing -nets {VDD VSS} -type core_rings -follow core \
+        -layer {top met3 bottom met3 left met2 right met2} \
+        -width 0.4 -spacing 0.4 -offset 0.4
+
+# Nối Followpin (met1) và Stripe (met4) vào Ring
+sroute -connect { corePin } -nets { VDD VSS }
+addStripe -nets { VDD VSS } -layer met4 -direction vertical \
+          -width 0.8 -spacing 0.8 -set_to_set_distance 12 -start_offset 2
+
+# ==========================================================
+# 3. Đặt chân I/O tự động (Input cạnh LEFT, Output chia đôi TOP & BOTTOM)
+# ==========================================================
+set in_pins  [dbGet [dbGet top.terms.direction input -p].name]
+set out_pins [dbGet [dbGet top.terms.direction output -p].name]
+set half_out [expr {[llength $out_pins] / 2}]
+set top_out  [lrange $out_pins 0 [expr {$half_out - 1}]]
+set bot_out  [lrange $out_pins $half_out end]
+
 setPinAssignMode -pinEditInBatch true
-editPin -pin {valid sym_out[*]} -layer met3 -side LEFT -spreadType CENTER -spacing 1.0 -snap TRACK -fixOverlap 1
-editPin -pin {bm_0*} -layer met2 -side TOP -spreadType CENTER -spacing 0.8 -snap TRACK -fixOverlap 1
-editPin -pin {bm_1*} -layer met2 -side BOTTOM -spreadType CENTER -spacing 0.8 -snap TRACK -fixOverlap 1
+editPin -pin $in_pins  -layer met3 -side LEFT   -spreadType CENTER -spacing 1.0 -snap TRACK -fixOverlap 1
+editPin -pin $top_out  -layer met2 -side TOP    -spreadType CENTER -spacing 0.8 -snap TRACK -fixOverlap 1
+editPin -pin $bot_out  -layer met2 -side BOTTOM -spreadType CENTER -spacing 0.8 -snap TRACK -fixOverlap 1
 setPinAssignMode -pinEditInBatch false
+
 checkPinAssignment
 
-# 4. Place & Route
+# ==========================================================
+# 4. Placement & Routing
+# ==========================================================
 place_opt_design
+
 setNanoRouteMode -droutePostRouteSpreadWire false
 routeDesign
 ecoRoute -fix_drc
 
-# 5. Kiểm tra DRC & Connectivity
+# ==========================================================
+# 5. Kiểm tra lỗi DRC & Connectivity
+# ==========================================================
 verify_drc
 verifyConnectivity
 
-# 6. Xuất đầy đủ LEF, LIB (wc & bc), GDS và lưu database
+# ==========================================================
+# 6. Xuất toàn bộ file thư viện & vật lý cho mức Top
+# ==========================================================
 write_lef_abstract bmu.lef -stripePin -PGpinLayers {4} -specifyTopLayer 4
 
 set_analysis_view -setup {wc} -hold {wc}
@@ -47,6 +72,8 @@ do_extract_model -view wc -format dotlib bmu_wc.lib
 set_analysis_view -setup {bc} -hold {bc}
 do_extract_model -view bc -format dotlib bmu_bc.lib
 
+# Khôi phục lại analysis view chuẩn
+set_analysis_view -setup {wc} -hold {bc}
+
 streamOut bmu.gds -units 1000 -mode ALL
 saveDesign bmu_done.enc
-EOF
